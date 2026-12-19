@@ -1,0 +1,9 @@
+{
+  "site": "Example Issabel PBX",
+  "lines": [
+    {"type":"trunk","driver":"chan_sip","key":"provider-static","label":"Static provider","mode":"static"},
+    {"type":"trunk","driver":"PJSIP","key":"provider-registration","label":"Registered provider","mode":"registration","registry_key":"provider-registration"},
+    {"type":"extension","driver":"PJSIP","key":"201","label":"Reception"},
+    {"type":"extension","driver":"chan_sip","key":"202","label":"Office"}
+  ]
+}

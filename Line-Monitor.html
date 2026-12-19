@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NanoSys Line Monitor</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--card:#182530;--line:#314352;--body:#dae7f0;--muted:#a6bac9;--a:#62ddd4;--good:#67df9a;--bad:#ff9b96;--warn:#ffd37b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--body);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:28px 22px 48px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.brand{font-size:.77rem;letter-spacing:.24em;text-transform:uppercase;color:var(--a);font-weight:750}
+h1{font-size:clamp(2rem,4vw,3rem);line-height:1.04;margin:7px 0 9px;color:white}h2{font-size:1.22rem;margin:0}p{margin:0;color:var(--muted)}
+.status{border:1px solid var(--line);border-radius:100px;padding:6px 12px;white-space:nowrap;color:var(--a);font-weight:700;font-size:.8rem}
+.status.demo{color:var(--warn)}.status.error{color:var(--bad)}.note{margin:14px 0;padding:11px 14px;border:1px solid var(--line);border-radius:9px}
+.summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:15px 0}
+.stat{padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.stat strong{display:block;font-size:1.45rem;color:white}
+.toolbar{display:flex;align-items:center;gap:10px;margin:18px 0;flex-wrap:wrap}
+input,select,button{background:var(--card);color:var(--body);border:1px solid var(--line);border-radius:8px;font:inherit;padding:8px 11px}input{flex:1;min-width:145px}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
+section{margin-top:24px}.section-title{display:flex;align-items:baseline;gap:10px;margin-bottom:9px}.section-title span{color:var(--muted);font-size:.86rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.tile h3{margin:0 0 3px;color:#f5fbff;font-size:1.02rem;overflow-wrap:anywhere}.meta{font-size:.85rem;color:var(--muted);overflow-wrap:anywhere}
+.badge{display:inline-flex;align-items:center;gap:7px;margin-top:8px;font-size:.86rem;font-weight:650}.badge:before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.good{color:var(--good)}.down{color:var(--bad)}.warn{color:var(--warn)}.empty{padding:16px;border:1px dashed var(--line);border-radius:8px}
+footer{border-top:1px solid var(--line);margin-top:25px;padding-top:12px;color:var(--muted);font-size:.83rem} [hidden]{display:none!important}
+@media(max-width:540px){main{padding:20px 14px}header{align-items:flex-start}.summary{gap:6px}.stat{padding:8px;font-size:.77rem}.grid{grid-template-columns:1fr}}
+</style></head><body><main>
+<header><div><div class="brand">NanoSys · Read only</div><h1>Line Monitor</h1><p id="site">Registration &amp; trunk reachability</p></div><div id="mode" class="status">LOADING</div></header>
+<p id="notice" class="note" role="status">Loading status…</p>
+<div class="summary" aria-label="Status overview"><div class="stat"><strong id="ext-count">–</strong>Extensions</div><div class="stat"><strong id="trunk-count">–</strong>Trunks</div><div class="stat"><strong id="attention">–</strong>Needs attention</div></div>
+<div class="toolbar"><input id="search" type="search" placeholder="Search extensions or trunks" aria-label="Search extensions or trunks"><select id="filter" aria-label="Filter by status"><option value="all">All states</option><option value="good">Healthy</option><option value="attention">Needs attention</option></select><button id="refresh" type="button">Refresh</button></div>
+<section><div class="section-title"><h2>Trunks</h2><span id="trunk-filter"></span></div><div class="grid" id="trunk"></div></section>
+<section><div class="section-title"><h2>Extensions</h2><span id="ext-filter"></span></div><div class="grid" id="extension"></div></section>
+<footer>Registration does not guarantee call audio. Static IP trunks use reachability, not registration. No call control, recording, or call history.</footer>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+const healthy=new Set(["Registered","Reachable"]);
+const demo={mode:"demo",site:"Sample PBX",rows:[
+{type:"trunk",label:"Asiatech · Sample",key:"SIP-TRUNK-A",driver:"chan_sip",state:"Reachable",detail:"Static IP · 38 ms"},
+{type:"trunk",label:"Provider B · Sample",key:"provider-b",driver:"PJSIP",state:"Rejected",detail:"Outbound registration"},
+{type:"trunk",label:"Branch gateway · Sample",key:"branch",driver:"PJSIP",state:"Not qualified",detail:"Static peer"},
+{type:"extension",label:"Reception",key:"201",driver:"PJSIP",state:"Registered",detail:"Contact reachable"},
+{type:"extension",label:"Office",key:"202",driver:"PJSIP",state:"Not registered",detail:"No contact"},
+{type:"extension",label:"Support",key:"203",driver:"chan_sip",state:"Registered",detail:"Contact not reachable"},
+{type:"extension",label:"Workshop",key:"204",driver:"chan_sip",state:"Unknown",detail:"No verified observation"}]};
+let current=null,busy=false;
+const cls=r=>healthy.has(r.state)&&(r.detail||"").toLowerCase().indexOf("not reachable")<0 && (r.detail||"").toLowerCase().indexOf("no reachability")<0 ? "good" : /unreachable|not registered|rejected/i.test(r.state) ? "down" : "warn";
+function node(tag,text,klass){const e=document.createElement(tag);e.textContent=text;if(klass)e.className=klass;return e}
+function draw(){
+ if(!current)return;
+ const q=$("search").value.trim().toLowerCase(), f=$("filter").value;
+ for(const type of ["trunk","extension"]){
+  const all=current.rows.filter(row=>row.type===type), el=$(type);el.replaceChildren();
+  const shown=all.filter(r=>[r.label,r.key,r.driver,r.state,r.detail].join(" ").toLowerCase().includes(q) && (f==="all"||(f==="good"?cls(r)==="good":cls(r)!=="good")));
+  $(type==="trunk"?"trunk-filter":"ext-filter").textContent=shown.length+" / "+all.length;
+  for(const r of shown){const card=node("article","","tile");card.append(node("h3",r.label),node("div",r.key+" · "+r.driver,"meta"),node("div",r.state,"badge "+cls(r)),node("div",r.detail||"","meta"));el.append(card)}
+  if(!shown.length)el.append(node("p",all.length?"No matching items.":"No items configured.","empty"));
+ }
+}
+function render(data){
+ current=data; const isDemo=data.mode==="demo", unavailable=data.health==="unavailable";
+ $("mode").textContent=isDemo?"DEMO • SAMPLE DATA":unavailable?"LIVE • UNAVAILABLE":data.health==="partial"?"LIVE • PARTIAL":"LIVE • READ ONLY";
+ $("mode").className="status "+(isDemo?"demo":unavailable?"error":"");
+ $("site").textContent=data.site;
+ $("notice").textContent=isDemo?"Sample data only. Open this file to preview the interface; it is not connected to a PBX.":unavailable?"No current PBX observation. Unknown is not the same as offline.":(data.health==="partial"?"Some observations are unavailable. ":"Last observation: ")+(new Date(data.sampledAt).toLocaleTimeString());
+ $("ext-count").textContent=data.rows.filter(r=>r.type==="extension").length;
+ $("trunk-count").textContent=data.rows.filter(r=>r.type==="trunk").length;
+ $("attention").textContent=data.rows.filter(r=>cls(r)!=="good").length;
+ draw();
+}
+async function refresh(){
+ if(busy)return;
+ if(location.protocol==="file:"){render(demo);return}
+ busy=true;$("refresh").disabled=true;
+ try{
+  const c=new AbortController(), timer=setTimeout(()=>c.abort(),12000);
+  try{const r=await fetch("/api/status",{cache:"no-store",signal:c.signal});if(!r.ok)throw Error();render(await r.json());}
+  finally{clearTimeout(timer)}
+ }catch(e){
+  const rows=(current?.rows||[]).map(r=>({...r,state:"Unknown",detail:"No current observation"}));
+  render({mode:"live",site:current?.site||"PBX status",health:"unavailable",rows:rows});
+ }finally{busy=false;$("refresh").disabled=false}
+}
+$("search").addEventListener("input",draw);$("filter").addEventListener("change",draw);
+$("refresh").addEventListener("click",refresh);refresh();
+if(location.protocol!=="file:")setInterval(refresh,10000);
+</script></body></html>
